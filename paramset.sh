@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_NAME=$(basename "$0")
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-PARAMS_FILE="Pfad/ps_Global.params"
+PARAMS_FILE="/home/Larve/IDMC/Paramsetcli/EDWH_Paramset-example/ps_Global.params"
 
 # ---- paramsetcli (Informatica) - hardcodierte Werte der Zielumgebung ----
 # Wird nach jeder tatsächlichen Änderung der Parameterdatei automatisch aufgerufen:
@@ -185,20 +185,44 @@ load_file() {
   mapfile -t LINES < "$file"
 }
 
-# Schreibt LINES mit Linux-Zeilenenden (LF) zurück in die Datei.
+# Schreibt LINES atomar (temporäre Datei + mv) mit Linux-Zeilenenden (LF) in die
+# Datei und verifiziert unmittelbar danach, dass die erste Zeile '#USE_SECTIONS'
+# ist. Bei Abweichung - z. B. wenn ein anderes Programm parallel in die Datei
+# schreibt - wird bis zu 3-mal neu geschrieben, sonst hart abgebrochen.
 save_file() {
-  local file="$1"
+  local file="$1" tmp first attempt
   if [[ ${#LINES[@]} -eq 0 ]]; then
     : > "$file"
-  else
-    printf '%s\n' "${LINES[@]}" > "$file"
+    return 0
   fi
+  tmp="${file}.tmp.$$"
+  for attempt in 1 2 3; do
+    printf '%s\n' "${LINES[@]}" > "$tmp"
+    mv -f "$tmp" "$file"
+    first=$(head -n 1 "$file" 2>/dev/null || true)
+    [[ "$first" == "#USE_SECTIONS" ]] && return 0
+    echo "Warnung: Direkt nach dem Schreiben war die erste Zeile von '$file' kein '#USE_SECTIONS' (gefunden: '$first') - Schreibversuch $attempt von 3." >&2
+  done
+  rm -f "$tmp" 2>/dev/null || true
+  echo "Fehler: Die erste Zeile von '$file' konnte nicht dauerhaft mit '#USE_SECTIONS' hergestellt werden. Vermutlich schreibt ein anderes Programm (Editor?) parallel in die Datei." >&2
+  exit 1
 }
 
 # Erstellt vor jeder Änderung eine Sicherungskopie der Datei und markiert,
 # dass in diesem Lauf eine Änderung erfolgt ist (MODIFIED=1 -> automatischer Upload).
+# Die Sicherungskopie soll den letzten GUTEN Zustand enthalten: Ist die Quelldatei
+# beschädigt (erste Zeile kein '#USE_SECTIONS') und existiert bereits eine gültige
+# Sicherungskopie, wird diese nicht durch den beschädigten Zustand überschrieben.
 make_backup() {
-  local file="$1"
+  local file="$1" src_first bak_first
+  src_first=$(head -n 1 "$file" 2>/dev/null || true)
+  bak_first=$(head -n 1 "${file}.bak" 2>/dev/null || true)
+  bak_first="${bak_first%$'\r'}"
+  if [[ "$src_first" != "#USE_SECTIONS" && "$bak_first" == "#USE_SECTIONS" ]]; then
+    MODIFIED=1
+    echo "Hinweis: Die Quelldatei ist beschädigt - die vorhandene, gültige Sicherungskopie '${file}.bak' wird nicht überschrieben." >&2
+    return 0
+  fi
   cp -p "$file" "${file}.bak"
   MODIFIED=1
   echo "Sicherungskopie '${file}.bak' erstellt."
@@ -233,7 +257,8 @@ check_and_repair_marker() {
     fi
   fi
   echo "Warnung: Die erste Zeile der Parameterdatei war kein '#USE_SECTIONS' (gefunden: '$found')." >&2
-  echo "Warnung: Die Kennzeichnung wurde automatisch wiederhergestellt. Bitte klären, was die Zeile verändert hat (manuelle Bearbeitung, Editor oder anderes Tool)." >&2
+  echo "Warnung: Die Kennzeichnung wurde automatisch wiederhergestellt." >&2
+  echo "Warnung: Häufige Ursache: Die Datei war in einem Editor (vim/VS Code) geöffnet und wurde mit verändertem oder älterem Inhalt gespeichert. Bitte die Datei vor dem Skriptlauf schließen bzw. neu laden." >&2
   make_backup "$PARAMS_FILE"
   save_file "$PARAMS_FILE"
 }

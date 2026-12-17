@@ -237,7 +237,14 @@ paramset.sh -a add -s Global -pn DB_DEBUG_FLATFILE_OUTPUT -pv '1=0'
 ## 7. Backup und automatischer Upload
 
 * Vor **jeder tatsächlichen Änderung** der Datei wird `ps_Global.params.bak` angelegt
-  (eine bereits vorhandene `.bak` wird überschrieben).
+  (eine bereits vorhandene `.bak` wird überschrieben). **Ausnahme:** Ist die Quelldatei
+  beschädigt (erste Zeile kein `#USE_SECTIONS`) und existiert bereits eine gültige
+  Sicherungskopie, bleibt diese erhalten und wird nicht mit dem beschädigten Zustand
+  überschrieben.
+* Die Datei wird **atomar** geschrieben (temporäre Datei + Umbenennung) und direkt danach
+  verifiziert: Enthält die erste Zeile nicht `#USE_SECTIONS`, wird bis zu 3-mal neu
+  geschrieben und sonst mit Fehler abgebrochen. So kann ein paralleler Schreibzugriff
+  (z. B. Editor) keine unentdeckte beschädigte Datei hinterlassen.
 * Bei `add` (identisch) und `delete` (nicht gefunden) – also wenn nichts geändert wird –
   wird **kein** Backup erstellt.
 * Die `.bak`-Datei erlaubt es, eine versehentliche Änderung einfach zurückzuspielen:

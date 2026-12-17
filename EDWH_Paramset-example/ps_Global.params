@@ -1,4 +1,4 @@
-#USE_SECTIONS
+24
 
 [GLOBAL]
 $$SOURCE_OWNER=ENTW100
@@ -27,3 +27,9 @@ $$DATENSCHUTZ=11
 [MIG_DWH].[DWH_KE].[tf_KE_MktgStatNutzung]
 $$DWH_EBENE=KE
 $$THEMENBLOCK=3
+
+[Test].[TestFolder].[tf_Test_TEST]
+$$Paramsettest=42
+$$Paramsettest01=4201
+$$Paramsettest02=4232
+$$Paramsettest03=4132
