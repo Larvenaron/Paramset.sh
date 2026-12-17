@@ -1,4 +1,4 @@
-24
+#USE_SECTIONS
 
 [GLOBAL]
 $$SOURCE_OWNER=ENTW100
@@ -27,6 +27,3 @@ $$DATENSCHUTZ=11
 [MIG_DWH].[DWH_KE].[tf_KE_MktgStatNutzung]
 $$DWH_EBENE=KE
 $$THEMENBLOCK=3
-
-[Franz].[Xaver].[tf_der_TEST]
-$$DBConnection_DWH=PWX_DB2390_DWH

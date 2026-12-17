@@ -169,33 +169,27 @@ fi
 
 # Globale Arbeitsdaten: Zeilen der Datei.
 LINES=()
-# 1 = Datei verwendet Windows-Zeilenumbrüche (CRLF), 0 = Unix (LF).
-# Das erkannte Format wird beim Zurückschreiben beibehalten.
-FILE_CRLF=0
 # 1 = die Datei wurde in diesem Lauf geändert -> anschließend automatischer Upload.
 MODIFIED=0
 
-# Liest die Datei in LINES ein. CRLF wird erkannt und bereinigt,
-# das Zeilenenden-Format bleibt beim Zurückschreiben erhalten.
+# Liest die Datei in LINES ein. Die Datei muss Linux-Zeilenenden (LF) verwenden;
+# Windows-Dateien (CRLF) werden abgelehnt, bevor irgendetwas geändert wird.
 load_file() {
-  local file="$1" i
-  FILE_CRLF=0
+  local file="$1"
+  if grep -q $'\r' "$file" 2>/dev/null; then
+    echo "Fehler: Die Parameterdatei '$file' ist im Windows-Format (CRLF-Zeilenenden)." >&2
+    echo "Fehler: Das Skript arbeitet ausschließlich mit Linux-Dateien (LF) und konvertiert nichts automatisch." >&2
+    echo "Hinweis: Datei vorher in das Linux-Format konvertieren, z. B. mit: dos2unix '$file'" >&2
+    exit 1
+  fi
   mapfile -t LINES < "$file"
-  for ((i = 0; i < ${#LINES[@]}; i++)); do
-    if [[ "${LINES[i]}" == *$'\r' ]]; then
-      FILE_CRLF=1
-      LINES[i]="${LINES[i]%$'\r'}"
-    fi
-  done
 }
 
-# Schreibt LINES mit dem ursprünglichen Zeilenenden-Format zurück in die Datei.
+# Schreibt LINES mit Linux-Zeilenenden (LF) zurück in die Datei.
 save_file() {
   local file="$1"
   if [[ ${#LINES[@]} -eq 0 ]]; then
     : > "$file"
-  elif [[ "$FILE_CRLF" -eq 1 ]]; then
-    printf '%s\r\n' "${LINES[@]}" > "$file"
   else
     printf '%s\n' "${LINES[@]}" > "$file"
   fi
@@ -208,6 +202,59 @@ make_backup() {
   cp -p "$file" "${file}.bak"
   MODIFIED=1
   echo "Sicherungskopie '${file}.bak' erstellt."
+}
+
+# Stellt sicher, dass die erste Zeile der Parameterdatei '#USE_SECTIONS' ist.
+# Die Kennzeichnung teilt IDMC mit, dass die Datei Sections verwendet. Wird sie
+# von außen überschrieben (z. B. manuell, durch einen Editor oder ein anderes
+# Tool), wird sie hier automatisch wiederhergestellt - mit Sicherungskopie.
+check_and_repair_marker() {
+  if [[ ${#LINES[@]} -eq 0 ]]; then
+    echo "Fehler: Parameterdatei '$PARAMS_FILE' ist leer. Die erste Zeile muss '#USE_SECTIONS' sein." >&2
+    exit 1
+  fi
+  [[ "${LINES[0]}" == "#USE_SECTIONS" ]] && return 0
+
+  local found="${LINES[0]}"
+  if [[ "$found" == \[*\] ]] || [[ "$found" == '$'* ]]; then
+    # Kennzeichnung fehlt komplett (Datei beginnt mit Section oder Parameter):
+    # Marker + Leerzeile vorne ergänzen.
+    LINES=("#USE_SECTIONS" "" "${LINES[@]}")
+  elif [[ -z "$found" ]]; then
+    # Datei beginnt mit Leerzeile: Marker davor ergänzen.
+    LINES=("#USE_SECTIONS" "${LINES[@]}")
+  else
+    # Zeile 1 wurde überschrieben (z. B. durch eine Zahl oder anderen Text):
+    # Marker an derselben Stelle einsetzen und die im Originalformat folgende
+    # Leerzeile sicherstellen.
+    LINES[0]="#USE_SECTIONS"
+    if [[ ${#LINES[@]} -gt 1 && -n "${LINES[1]}" && "${LINES[1]}" == \[*\] ]]; then
+      LINES=("${LINES[0]}" "" "${LINES[@]:1}")
+    fi
+  fi
+  echo "Warnung: Die erste Zeile der Parameterdatei war kein '#USE_SECTIONS' (gefunden: '$found')." >&2
+  echo "Warnung: Die Kennzeichnung wurde automatisch wiederhergestellt. Bitte klären, was die Zeile verändert hat (manuelle Bearbeitung, Editor oder anderes Tool)." >&2
+  make_backup "$PARAMS_FILE"
+  save_file "$PARAMS_FILE"
+}
+
+# Prüft nach dem Upload, ob die Parameterdatei unverändert geblieben ist. Manche
+# Tools schreiben die Parameterdatei beim Upload neu - geht dabei die
+# Kennzeichnung '#USE_SECTIONS' verloren, wird die Datei mit dem Inhalt
+# wiederhergestellt, den das Skript gerade geschrieben hat.
+verify_after_upload() {
+  local first=""
+  if [[ -f "$PARAMS_FILE" ]]; then
+    first=$(head -n 1 "$PARAMS_FILE" 2>/dev/null || true)
+  fi
+  [[ "$first" == "#USE_SECTIONS" ]] && return 0
+  echo "Warnung: Nach dem Upload war die erste Zeile der Parameterdatei kein '#USE_SECTIONS' (gefunden: '${first:-<leer>}')." >&2
+  echo "Warnung: Vermutlich hat paramsetcli die Datei beim Upload neu geschrieben - die Datei wird mit dem erwarteten Inhalt wiederhergestellt." >&2
+  if [[ -f "$PARAMS_FILE" ]]; then
+    make_backup "$PARAMS_FILE"
+  fi
+  save_file "$PARAMS_FILE"
+  echo "Parameterdatei wurde mit Kennzeichnung '#USE_SECTIONS' und dem aktuellen Inhalt wiederhergestellt."
 }
 
 # Führt nach einer Änderung der Datei den Upload zum Parameterset in IDMC aus.
@@ -226,6 +273,7 @@ do_upload() {
     exit "$rc"
   fi
   echo "Upload erfolgreich abgeschlossen."
+  verify_after_upload
 }
 
 # Section-Header sind Zeilen der Form "[...]".
@@ -376,19 +424,9 @@ do_delete() {
 load_file "$PARAMS_FILE"
 
 # Strukturprüfung: Die erste Zeile der Parameterdatei muss '#USE_SECTIONS' sein.
-# (Kennzeichnet für IDMC, dass die Datei Sections verwendet.) Fehlt sie, wurde die
-# Datei vermutlich extern beschädigt - das Skript verweigert dann die Bearbeitung,
-# damit kein weiterer Schaden entsteht.
-if [[ ${#LINES[@]} -eq 0 ]]; then
-  echo "Fehler: Parameterdatei '$PARAMS_FILE' ist leer. Die erste Zeile muss '#USE_SECTIONS' sein." >&2
-  exit 1
-fi
-if [[ "${LINES[0]}" != "#USE_SECTIONS" ]]; then
-  echo "Fehler: Die erste Zeile der Parameterdatei '$PARAMS_FILE' muss '#USE_SECTIONS' sein." >&2
-  echo "Gefunden: '${LINES[0]}'" >&2
-  echo "Die Datei wurde vermutlich extern verändert. Bitte die erste Zeile korrigieren oder die Sicherungskopie '${PARAMS_FILE}.bak' wiederherstellen." >&2
-  exit 1
-fi
+# Fehlt sie oder wurde sie überschrieben, wird sie automatisch wiederhergestellt
+# (mit Sicherungskopie und Warnung) - siehe check_and_repair_marker().
+check_and_repair_marker
 
 if [[ "$ACTION_LC" == "add" ]]; then
   do_add

@@ -46,12 +46,12 @@ $$THEMENBLOCK=3
 
 Regeln:
 
-* Die *erste Zeile* der Datei muss {{#USE_SECTIONS}} sein (Kennzeichnung für IDMC, dass die Datei Sections verwendet). Fehlt sie oder ist sie beschädigt, verweigert das Skript die Bearbeitung mit Fehler (Exit 1).
+* Die *erste Zeile* der Datei muss {{#USE_SECTIONS}} sein (Kennzeichnung für IDMC, dass die Datei Sections verwendet). Fehlt sie oder wurde sie überschrieben, stellt das Skript sie automatisch wieder her (mit Sicherungskopie) und warnt auf der Shell - die Ursache (manuelle Bearbeitung, Editor oder anderes Tool) sollte geklärt werden.
 * Eine Parameterzeile hat das Format {{$Name=Value}} (per Skript ohne Anführungszeichen).
 * Sections sind durch Zeilen der Form {{\[...\]}} getrennt; zwischen den Sections steht eine Leerzeile.
 * Existiert die Taskflow-Section noch nicht, legt {{add}} sie *am Dateiende* neu an.
 * Ist nach einem {{delete}} der letzte Parameter einer Taskflow-Section gelöscht, wird die komplette Section inklusive Header entfernt. Die Section {{\[GLOBAL\]}} bleibt grundsätzlich bestehen.
-* Windows-Zeilenumbrüche (CRLF) werden erkannt und beim Zurückschreiben beibehalten.
+* Die Datei muss *Linux-Zeilenenden (LF)* verwenden. Windows-Dateien (CRLF) werden abgelehnt (Fehler, Exit 1), bevor etwas geändert wird - das Skript konvertiert nichts automatisch. Konvertieren z. B. vorher mit {{dos2unix}}.
 * *Hinweis:* Bei mehrfach vorhandenen Sections mit identischem Header wird immer die *erste* gefundene Section bearbeitet.
 
 h2. 3. Aufruf und Optionen
@@ -221,6 +221,7 @@ Nach jeder *tatsächlichen Änderung* (neuer Parameter, {{-force}}-Überschreibe
 * {{paramsetcli.sh}} muss im selben Verzeichnis wie {{paramset.sh}} liegen.
 * Kein Upload bei „nichts geändert" (identischer Parameter bzw. Parameter nicht vorhanden).
 * Schlägt der Upload fehl, bricht das Skript mit dem Exit-Code des Tools ab; die lokale Änderung bleibt gespeichert (rückspielbar über {{.bak}}).
+* Nach dem Upload wird geprüft, ob die Kennzeichnung {{#USE_SECTIONS}} noch existiert. Falls das Tool die Datei beim Upload neu geschrieben hat, wird sie automatisch mit dem Inhalt wiederhergestellt, den das Skript gerade geschrieben hat.
 
 h2. 8. Exit-Codes
 
@@ -283,7 +284,10 @@ h2. 10. Fehlermeldungen im Überblick
 |{{delete}}: Parameter mit anderem Wert vorhanden|Fehler mit Hinweis (Exit 1)|
 |{{delete}}: Parameter nicht vorhanden|Info, nichts geändert (Exit 0)|
 |Parameterdatei nicht gefunden|Fehler (Exit 1)|
-|Erste Zeile ist nicht {{#USE_SECTIONS}} bzw. Datei leer|Fehler (Exit 1), keine Bearbeitung|
+|Erste Zeile ist nicht {{#USE_SECTIONS}}|Warnung + automatische Wiederherstellung (Backup), Bearbeitung läuft|
+|Datei mit Windows-Zeilenenden (CRLF)|Fehler (Exit 1), keine Bearbeitung - vorher z. B. mit {{dos2unix}} konvertieren|
+|Erste Zeile nach dem Upload nicht {{#USE_SECTIONS}} (z. B. Tool schreibt Datei neu)|Warnung + Wiederherstellung aus dem Skript-Inhalt|
+|Datei leer|Fehler (Exit 1)|
 |Änderung erfolgreich|Automatischer {{paramsetcli}}-Upload ({{upload}}, {{force}}) folgt|
 |{{paramsetcli.sh}} im Skriptverzeichnis fehlt|Fehler (Exit 1) – lokale Änderung bleibt gespeichert|
 |Upload schlägt fehl|Fehler mit Exit-Code des Tools – lokale Änderung bleibt gespeichert|
