@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pflegt Parameter in der hardcodierten IDMC-Parameterdatei ps_Global.params
-# (GLOBAL- und Taskflow-Sections).
-# Nach jeder tatsächlichen Änderung der Datei wird das Parameterset automatisch
-# per paramsetcli (Informatica) zu IDMC hochgeladen.
+# (GLOBAL- und Taskflow-Sections). Nach jeder tatsächlichen Änderung der Datei
+# wird das Parameterset per paramsetcli (Informatica) zu IDMC hochgeladen.
+# Kein Logfile. Die Datei muss Linux-Zeilenenden (LF) verwenden.
 
 set -euo pipefail
 
@@ -39,6 +39,8 @@ Usage: $SCRIPT_NAME -a <add|delete> -s <Global|Taskflow> -pn <Parametername> -pv
 Zieldatei (hardcodiert): $PARAMS_FILE
 Section-Header für Taskflows: [Projekt].[Folder].[Taskflow]
 Das \$\$-Präfix des Parameternamens wird automatisch ergänzt.
+Die ersten beiden Zeilen der Datei (#USE_SECTIONS + Leerzeile) werden vom
+Skript niemals verändert.
 Vor jeder Änderung wird eine Sicherungskopie '$PARAMS_FILE.bak' erstellt.
 Nach jeder Änderung wird das Parameterset automatisch per paramsetcli
 (${PS_ACTION}, ${PS_FORCE}) zu IDMC hochgeladen.
@@ -118,9 +120,10 @@ while [[ "$PNAME" == '$'* ]]; do
   PNAME="${PNAME:1}"
 done
 
-# Gültiger Name: beginnt mit Buchstabe oder Unterstrich, danach Buchstaben, Ziffern, _ . -
-# Ein unquotiert übergebenes $$ wird von der Shell durch ihre Prozess-ID ersetzt und
-# erzeugt Namen wie 2048DBConnection_DWH - genau dieser Fall wird hier abgefangen.
+# Gültiger Name: beginnt mit Buchstabe oder Unterstrich, danach Buchstaben,
+# Ziffern, _ . - . Ein unquotiert übergebenes $$ wird von der Shell durch ihre
+# Prozess-ID ersetzt und erzeugt Namen wie 2048DBConnection_DWH - genau dieser
+# Fall wird hier abgefangen.
 if [[ ! "$PNAME" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]; then
   echo "Fehler: Ungültiger Parametername '$PNAME' - -pn wurde vermutlich nicht quotiert übergeben." >&2
   if [[ "$PNAME" =~ ^[0-9]+ ]]; then
@@ -185,101 +188,24 @@ load_file() {
   mapfile -t LINES < "$file"
 }
 
-# Schreibt LINES atomar (temporäre Datei + mv) mit Linux-Zeilenenden (LF) in die
-# Datei und verifiziert unmittelbar danach, dass die erste Zeile '#USE_SECTIONS'
-# ist. Bei Abweichung - z. B. wenn ein anderes Programm parallel in die Datei
-# schreibt - wird bis zu 3-mal neu geschrieben, sonst hart abgebrochen.
+# Schreibt LINES mit Linux-Zeilenenden (LF) zurück in die Datei. Die ersten
+# beiden Zeilen (#USE_SECTIONS + Leerzeile) bleiben unangetastet: Keine Aktion
+# verändert Einträge vor der ersten Section.
 save_file() {
-  local file="$1" tmp first attempt
+  local file="$1"
   if [[ ${#LINES[@]} -eq 0 ]]; then
     : > "$file"
-    return 0
+  else
+    printf '%s\n' "${LINES[@]}" > "$file"
   fi
-  tmp="${file}.tmp.$$"
-  for attempt in 1 2 3; do
-    printf '%s\n' "${LINES[@]}" > "$tmp"
-    mv -f "$tmp" "$file"
-    first=$(head -n 1 "$file" 2>/dev/null || true)
-    [[ "$first" == "#USE_SECTIONS" ]] && return 0
-    echo "Warnung: Direkt nach dem Schreiben war die erste Zeile von '$file' kein '#USE_SECTIONS' (gefunden: '$first') - Schreibversuch $attempt von 3." >&2
-  done
-  rm -f "$tmp" 2>/dev/null || true
-  echo "Fehler: Die erste Zeile von '$file' konnte nicht dauerhaft mit '#USE_SECTIONS' hergestellt werden. Vermutlich schreibt ein anderes Programm (Editor?) parallel in die Datei." >&2
-  exit 1
 }
 
 # Erstellt vor jeder Änderung eine Sicherungskopie der Datei und markiert,
 # dass in diesem Lauf eine Änderung erfolgt ist (MODIFIED=1 -> automatischer Upload).
-# Die Sicherungskopie soll den letzten GUTEN Zustand enthalten: Ist die Quelldatei
-# beschädigt (erste Zeile kein '#USE_SECTIONS') und existiert bereits eine gültige
-# Sicherungskopie, wird diese nicht durch den beschädigten Zustand überschrieben.
 make_backup() {
-  local file="$1" src_first bak_first
-  src_first=$(head -n 1 "$file" 2>/dev/null || true)
-  bak_first=$(head -n 1 "${file}.bak" 2>/dev/null || true)
-  bak_first="${bak_first%$'\r'}"
-  if [[ "$src_first" != "#USE_SECTIONS" && "$bak_first" == "#USE_SECTIONS" ]]; then
-    MODIFIED=1
-    echo "Hinweis: Die Quelldatei ist beschädigt - die vorhandene, gültige Sicherungskopie '${file}.bak' wird nicht überschrieben." >&2
-    return 0
-  fi
-  cp -p "$file" "${file}.bak"
+  cp -p "$1" "$1.bak"
   MODIFIED=1
-  echo "Sicherungskopie '${file}.bak' erstellt."
-}
-
-# Stellt sicher, dass die erste Zeile der Parameterdatei '#USE_SECTIONS' ist.
-# Die Kennzeichnung teilt IDMC mit, dass die Datei Sections verwendet. Wird sie
-# von außen überschrieben (z. B. manuell, durch einen Editor oder ein anderes
-# Tool), wird sie hier automatisch wiederhergestellt - mit Sicherungskopie.
-check_and_repair_marker() {
-  if [[ ${#LINES[@]} -eq 0 ]]; then
-    echo "Fehler: Parameterdatei '$PARAMS_FILE' ist leer. Die erste Zeile muss '#USE_SECTIONS' sein." >&2
-    exit 1
-  fi
-  [[ "${LINES[0]}" == "#USE_SECTIONS" ]] && return 0
-
-  local found="${LINES[0]}"
-  if [[ "$found" == \[*\] ]] || [[ "$found" == '$'* ]]; then
-    # Kennzeichnung fehlt komplett (Datei beginnt mit Section oder Parameter):
-    # Marker + Leerzeile vorne ergänzen.
-    LINES=("#USE_SECTIONS" "" "${LINES[@]}")
-  elif [[ -z "$found" ]]; then
-    # Datei beginnt mit Leerzeile: Marker davor ergänzen.
-    LINES=("#USE_SECTIONS" "${LINES[@]}")
-  else
-    # Zeile 1 wurde überschrieben (z. B. durch eine Zahl oder anderen Text):
-    # Marker an derselben Stelle einsetzen und die im Originalformat folgende
-    # Leerzeile sicherstellen.
-    LINES[0]="#USE_SECTIONS"
-    if [[ ${#LINES[@]} -gt 1 && -n "${LINES[1]}" && "${LINES[1]}" == \[*\] ]]; then
-      LINES=("${LINES[0]}" "" "${LINES[@]:1}")
-    fi
-  fi
-  echo "Warnung: Die erste Zeile der Parameterdatei war kein '#USE_SECTIONS' (gefunden: '$found')." >&2
-  echo "Warnung: Die Kennzeichnung wurde automatisch wiederhergestellt." >&2
-  echo "Warnung: Häufige Ursache: Die Datei war in einem Editor (vim/VS Code) geöffnet und wurde mit verändertem oder älterem Inhalt gespeichert. Bitte die Datei vor dem Skriptlauf schließen bzw. neu laden." >&2
-  make_backup "$PARAMS_FILE"
-  save_file "$PARAMS_FILE"
-}
-
-# Prüft nach dem Upload, ob die Parameterdatei unverändert geblieben ist. Manche
-# Tools schreiben die Parameterdatei beim Upload neu - geht dabei die
-# Kennzeichnung '#USE_SECTIONS' verloren, wird die Datei mit dem Inhalt
-# wiederhergestellt, den das Skript gerade geschrieben hat.
-verify_after_upload() {
-  local first=""
-  if [[ -f "$PARAMS_FILE" ]]; then
-    first=$(head -n 1 "$PARAMS_FILE" 2>/dev/null || true)
-  fi
-  [[ "$first" == "#USE_SECTIONS" ]] && return 0
-  echo "Warnung: Nach dem Upload war die erste Zeile der Parameterdatei kein '#USE_SECTIONS' (gefunden: '${first:-<leer>}')." >&2
-  echo "Warnung: Vermutlich hat paramsetcli die Datei beim Upload neu geschrieben - die Datei wird mit dem erwarteten Inhalt wiederhergestellt." >&2
-  if [[ -f "$PARAMS_FILE" ]]; then
-    make_backup "$PARAMS_FILE"
-  fi
-  save_file "$PARAMS_FILE"
-  echo "Parameterdatei wurde mit Kennzeichnung '#USE_SECTIONS' und dem aktuellen Inhalt wiederhergestellt."
+  echo "Sicherungskopie '$1.bak' erstellt."
 }
 
 # Führt nach einer Änderung der Datei den Upload zum Parameterset in IDMC aus.
@@ -293,11 +219,8 @@ do_upload() {
   echo "+ $PARAMSETCLI_BIN runParamSetCli -un \"$PS_UN\" -pf \"$PS_PF\" -pd \"$PS_PD\" -a \"$PS_ACTION\" $PS_FORCE"
   local rc=0
   ( cd "$SCRIPT_DIR" && "$PARAMSETCLI_BIN" runParamSetCli -un "$PS_UN" -pf "$PS_PF" -pd "$PS_PD" -a "$PS_ACTION" "$PS_FORCE" ) || rc=$?
-  # Integritätsprüfung IMMER ausführen - auch nach fehlgeschlagenem Upload, denn
-  # das Tool kann die Datei verändert haben, bevor es mit Fehler abbrach.
-  verify_after_upload
   if [[ $rc -ne 0 ]]; then
-    echo "Fehler: Upload zum Parameterset fehlgeschlagen (Exit $rc). Die Datei wurde geprüft und ggf. wiederhergestellt." >&2
+    echo "Fehler: Upload zum Parameterset fehlgeschlagen (Exit $rc). Die lokale Änderung wurde bereits gespeichert." >&2
     exit "$rc"
   fi
   echo "Upload erfolgreich abgeschlossen."
@@ -449,11 +372,6 @@ do_delete() {
 }
 
 load_file "$PARAMS_FILE"
-
-# Strukturprüfung: Die erste Zeile der Parameterdatei muss '#USE_SECTIONS' sein.
-# Fehlt sie oder wurde sie überschrieben, wird sie automatisch wiederhergestellt
-# (mit Sicherungskopie und Warnung) - siehe check_and_repair_marker().
-check_and_repair_marker
 
 if [[ "$ACTION_LC" == "add" ]]; then
   do_add
