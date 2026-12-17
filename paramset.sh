@@ -293,12 +293,14 @@ do_upload() {
   echo "+ $PARAMSETCLI_BIN runParamSetCli -un \"$PS_UN\" -pf \"$PS_PF\" -pd \"$PS_PD\" -a \"$PS_ACTION\" $PS_FORCE"
   local rc=0
   ( cd "$SCRIPT_DIR" && "$PARAMSETCLI_BIN" runParamSetCli -un "$PS_UN" -pf "$PS_PF" -pd "$PS_PD" -a "$PS_ACTION" "$PS_FORCE" ) || rc=$?
+  # Integritätsprüfung IMMER ausführen - auch nach fehlgeschlagenem Upload, denn
+  # das Tool kann die Datei verändert haben, bevor es mit Fehler abbrach.
+  verify_after_upload
   if [[ $rc -ne 0 ]]; then
-    echo "Fehler: Upload zum Parameterset fehlgeschlagen (Exit $rc). Die lokale Änderung wurde bereits gespeichert." >&2
+    echo "Fehler: Upload zum Parameterset fehlgeschlagen (Exit $rc). Die Datei wurde geprüft und ggf. wiederhergestellt." >&2
     exit "$rc"
   fi
   echo "Upload erfolgreich abgeschlossen."
-  verify_after_upload
 }
 
 # Section-Header sind Zeilen der Form "[...]".

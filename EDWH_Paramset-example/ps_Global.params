@@ -1,4 +1,4 @@
-24
+#USE_SECTIONS
 
 [GLOBAL]
 $$SOURCE_OWNER=ENTW100
@@ -29,7 +29,4 @@ $$DWH_EBENE=KE
 $$THEMENBLOCK=3
 
 [Test].[TestFolder].[tf_Test_TEST]
-$$Paramsettest=42
-$$Paramsettest01=4201
-$$Paramsettest02=4232
 $$Paramsettest03=4132
